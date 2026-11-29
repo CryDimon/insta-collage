@@ -34,6 +34,7 @@ const S = {
   gap: 12, pad: 12, radius: 0, grain: 0,
   bg: '#ffffff',
   filter: 'none',
+  filterAmt: 100,
   countFilter: 4,
   sel: -1,
   swapping: false,
@@ -175,7 +176,13 @@ function drawCell(c, cell, i, preview, k) {
   rr(c, -w / 2, -h / 2, w, h, r);
   c.clip();
   if (ph) {
-    drawCover(c, getImg(ph), -w / 2, -h / 2, w, h, crop(i));
+    const amt = S.filter === 'none' ? 1 : S.filterAmt / 100;
+    if (amt < 1) drawCover(c, ph.base, -w / 2, -h / 2, w, h, crop(i));
+    if (amt > 0) {
+      c.globalAlpha = amt;
+      drawCover(c, getImg(ph), -w / 2, -h / 2, w, h, crop(i));
+      c.globalAlpha = 1;
+    }
   } else {
     c.fillStyle = preview ? 'rgba(128,128,140,.35)' : 'rgba(128,128,128,.18)';
     c.fillRect(-w / 2, -h / 2, w, h);
@@ -226,7 +233,7 @@ function render(c, W, H, preview) {
     c.save();
     c.translate(sc.cx, sc.cy);
     if (sc.rot) c.rotate(sc.rot);
-    c.strokeStyle = S.swapping ? '#ffffff' : '#c8f35a';
+    c.strokeStyle = S.swapping ? '#ffffff' : '#3b8fe8';
     c.lineWidth = 3 / k;
     if (S.swapping) c.setLineDash([10 / k, 7 / k]);
     rr(c, -sc.w / 2 + 1.5 / k, -sc.h / 2 + 1.5 / k, sc.w - 3 / k, sc.h - 3 / k, S.mode === 'scrap' && sc.frame ? 0 : S.radius);
@@ -679,12 +686,20 @@ function buildFilters() {
     b.onclick = () => setFilter(f.id);
     list.append(b);
   }
+  syncFilterAmt();
+}
+
+function syncFilterAmt() {
+  $('#filterAmt').value = S.filterAmt;
+  $('#filterAmtV').textContent = S.filterAmt;
+  $('#filterAmt').closest('.slider').classList.toggle('off', S.filter === 'none');
 }
 
 function setFilter(id) {
   if (S.filter === id) return;
   S.filter = id;
   document.querySelectorAll('.filt').forEach((b, i) => b.classList.toggle('on', FILTERS[i].id === id));
+  syncFilterAmt();
   for (const ph of S.photos) for (const k in ph.cache) if (k !== id) delete ph.cache[k];
   if (id !== 'none' && S.photos.length) {
     toast('Применяю фильтр…', 0);
@@ -817,6 +832,11 @@ for (const id of ['gap', 'pad', 'radius', 'grain']) {
     draw();
   });
 }
+$('#filterAmt').addEventListener('input', (e) => {
+  S.filterAmt = +e.target.value;
+  $('#filterAmtV').textContent = S.filterAmt;
+  draw();
+});
 $('#zoom').addEventListener('input', (e) => {
   if (S.sel < 0) return;
   crop(S.sel).z = +e.target.value / 100;

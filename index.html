@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f0f11" />
+  <meta name="theme-color" content="#d9d9db" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>Коллаж для Instagram</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
@@ -14,11 +14,8 @@
 </head>
 <body>
   <header class="top">
-    <div class="brand">collage<span>.</span></div>
-    <div class="actions">
-      <button id="addBtn" class="btn ghost">+ Фото</button>
-      <button id="exportBtn" class="btn primary">Сохранить</button>
-    </div>
+    <button id="addBtn" class="btn">+ Фото</button>
+    <button id="exportBtn" class="btn primary">Сохранить</button>
   </header>
 
   <main id="stage">
@@ -69,6 +66,7 @@
 
       <div class="pane" data-pane="filter">
         <div class="hscroll" id="filterList"></div>
+        <label class="slider"><span>Интенсивность</span><input type="range" id="filterAmt" min="0" max="100" /><b id="filterAmtV"></b></label>
       </div>
 
       <div class="pane" data-pane="photo">
