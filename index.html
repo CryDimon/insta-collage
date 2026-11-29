@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f0f11" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Коллаж для Instagram</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon-180.png" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">collage<span>.</span></div>
+    <div class="actions">
+      <button id="addBtn" class="btn ghost">+ Фото</button>
+      <button id="exportBtn" class="btn primary">Сохранить</button>
+    </div>
+  </header>
+
+  <main id="stage">
+    <canvas id="c"></canvas>
+    <div id="empty" class="empty">
+      <h1>Собери коллаж</h1>
+      <p>Выбери фото и пробуй сетки, мозаику и скрапбук. Всё обрабатывается на телефоне — фото никуда не загружаются.</p>
+      <button id="pickBtn" class="btn primary big">Выбрать фото</button>
+      <button id="demoBtn" class="btn ghost">Попробовать на демо</button>
+    </div>
+    <div id="toast" class="toast"></div>
+  </main>
+
+  <section class="panel">
+    <div class="panes">
+      <div class="pane" data-pane="layout">
+        <div class="seg" id="modeSeg">
+          <button data-mode="grid">Шаблоны</button>
+          <button data-mode="mosaic">Мозаика</button>
+          <button data-mode="scrap">Скрапбук</button>
+        </div>
+        <div id="gridOpts">
+          <div class="chips" id="countChips"></div>
+          <div class="hscroll" id="layoutList"></div>
+        </div>
+        <div id="genOpts" class="row gen">
+          <button class="btn" id="regenBtn">🎲 Ещё вариант</button>
+          <div class="stepper">
+            <button id="cellMinus" aria-label="Меньше">−</button>
+            <span id="cellCount">6</span>
+            <button id="cellPlus" aria-label="Больше">+</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="pane" data-pane="format">
+        <div class="hscroll" id="formatList"></div>
+        <p class="note" id="formatNote"></p>
+      </div>
+
+      <div class="pane" data-pane="style">
+        <label class="slider"><span>Отступ</span><input type="range" id="gap" min="0" max="80" /><b id="gapV"></b></label>
+        <label class="slider"><span>Поля</span><input type="range" id="pad" min="0" max="140" /><b id="padV"></b></label>
+        <label class="slider"><span>Скругление</span><input type="range" id="radius" min="0" max="260" /><b id="radiusV"></b></label>
+        <label class="slider"><span>Зерно</span><input type="range" id="grain" min="0" max="100" /><b id="grainV"></b></label>
+        <div class="swatches" id="bgList"></div>
+      </div>
+
+      <div class="pane" data-pane="filter">
+        <div class="hscroll" id="filterList"></div>
+      </div>
+
+      <div class="pane" data-pane="photo">
+        <div id="photoSel">
+          <label class="slider"><span>Масштаб</span><input type="range" id="zoom" min="100" max="400" /><b id="zoomV"></b></label>
+          <div class="row btns">
+            <button class="btn" id="replaceBtn">Заменить</button>
+            <button class="btn" id="swapBtn">Поменять</button>
+            <button class="btn" id="resetBtn">Сброс</button>
+            <button class="btn danger" id="removeBtn">Убрать</button>
+          </div>
+          <p class="note">Двигай фото пальцем, масштабируй щипком.</p>
+        </div>
+        <div id="photoAll">
+          <div class="hscroll" id="photoList"></div>
+          <div class="row btns">
+            <button class="btn" id="shuffleBtn">🔀 Перемешать</button>
+            <button class="btn danger" id="clearBtn">Очистить</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <nav class="tabs">
+      <button data-tab="layout" class="on">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="18" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>
+        Сетка
+      </button>
+      <button data-tab="format">
+        <svg viewBox="0 0 24 24"><rect x="5" y="2.5" width="14" height="19" rx="2.5"/><path d="M9 18h6"/></svg>
+        Формат
+      </button>
+      <button data-tab="style">
+        <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>
+        Стиль
+      </button>
+      <button data-tab="filter">
+        <svg viewBox="0 0 24 24"><circle cx="9" cy="10" r="5.5"/><circle cx="15" cy="10" r="5.5"/><circle cx="12" cy="15" r="5.5"/></svg>
+        Фильтр
+      </button>
+      <button data-tab="photo">
+        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg>
+        Фото
+      </button>
+    </nav>
+  </section>
+
+  <input type="file" id="fileMany" accept="image/*" multiple hidden />
+  <input type="file" id="fileOne" accept="image/*" hidden />
+
+  <div id="sheet" class="sheet hidden">
+    <div class="sheet-card">
+      <div class="sheet-head">
+        <b id="sheetTitle">Готово</b>
+        <button class="x" id="sheetClose" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="previews" id="previews"></div>
+      <p class="note" id="sheetHint"></p>
+      <div class="row btns">
+        <button class="btn primary" id="shareBtn">Поделиться / в Фото</button>
+        <button class="btn" id="dlBtn">Скачать</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
