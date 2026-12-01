@@ -16,7 +16,7 @@ export const newId = () => Date.now().toString(36) + Math.random().toString(36).
 
 export function photoBlob(ph) {
   return (ph.blob ||= new Promise((res, rej) =>
-    ph.base.toBlob((b) => (b ? res(b) : rej(new Error('encode'))), 'image/jpeg', 0.92)));
+    ph.base.toBlob((b) => (b ? res(b) : rej(new Error('encode'))), 'image/jpeg', 0.95)));
 }
 
 export function snapshot(S) {

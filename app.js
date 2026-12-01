@@ -121,7 +121,10 @@ function getAdjusted(ph) {
     return ph.base;
   }
   const key = JSON.stringify(a);
-  if (ph.adjKey !== key) { ph.adj = applyAdjust(ph.base, a, ph.adj); ph.adjKey = key; ph.cache = {}; }
+  if (ph.adjKey !== key) {
+    ph.adj = applyAdjust(ph.base, a, ph.adj); ph.adjKey = key; ph.cache = {};
+    mips.delete(ph.adj); // canvas is reused and redrawn in place
+  }
   return ph.adj;
 }
 
@@ -131,11 +134,47 @@ function getImg(ph) {
   return (ph.cache[S.filter] ||= applyFilter(src, S.filter));
 }
 
+// Halve repeatedly so each drawImage step scales by ≥0.5. A single big downscale in
+// Safari/WebKit samples bilinearly without mipmaps and gives jagged, mushy results.
+function stepDown(src, tw, th) {
+  let cur = src, w = src.naturalWidth || src.width, h = src.naturalHeight || src.height;
+  while (w / 2 >= tw && h / 2 >= th) {
+    w = Math.max(1, Math.round(w / 2)); h = Math.max(1, Math.round(h / 2));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const x = c.getContext('2d');
+    x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+    x.drawImage(cur, 0, 0, w, h);
+    cur = c;
+  }
+  return cur;
+}
+
+// mip chains per source image; images mutated in place (ph.adj) are invalidated via mips.delete
+const mips = new WeakMap();
+function mipFor(img, need) {
+  if (need >= 0.5) return img;
+  let chain = mips.get(img);
+  if (!chain) mips.set(img, (chain = [img]));
+  let lvl = chain[0];
+  for (let i = 1; ; i++) {
+    if (!chain[i]) {
+      const p = chain[i - 1];
+      if (p.width < 4 || p.height < 4) return p;
+      chain[i] = stepDown(p, p.width / 2, p.height / 2);
+    }
+    if (chain[i].width < img.width * need) return lvl;
+    lvl = chain[i];
+  }
+}
+
 function drawCover(c, img, x, y, w, h, cr) {
   const iw = img.width, ih = img.height;
   const s = Math.max(w / iw, h / ih) * cr.z;
   const dw = iw * s, dh = ih * s;
-  c.drawImage(img, x - (dw - w) * (0.5 + cr.ox), y - (dh - h) * (0.5 + cr.oy), dw, dh);
+  const t = c.getTransform();
+  const src = mipFor(img, s * Math.hypot(t.a, t.b));
+  c.drawImage(src, x - (dw - w) * (0.5 + cr.ox), y - (dh - h) * (0.5 + cr.oy), dw, dh);
 }
 
 let noiseTile = null;
@@ -285,20 +324,23 @@ function fit() {
 new ResizeObserver(fit).observe(stage);
 
 /* ---------- photos ---------- */
+// working-copy size: enough for a full-bleed cell in the 2× export, small enough for iPhone memory
+const MAX_SIDE = 2560;
 function makePhoto(src, id = newId()) {
   const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
-  const mk = (max) => {
+  // each size is made from the previous one, stepping down by halves
+  const mk = (from, max) => {
     const s = Math.min(1, max / Math.max(sw, sh));
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(sw * s)); c.height = Math.max(1, Math.round(sh * s));
     const x = c.getContext('2d');
-    x.imageSmoothingQuality = 'high';
-    x.drawImage(src, 0, 0, c.width, c.height);
+    x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+    x.drawImage(stepDown(from, c.width, c.height), 0, 0, c.width, c.height);
     return c;
   };
-  const base = mk(2048);
-  const thumb = mk(200);
-  return { id, base, thumb, tiny: mk(28), thumbUrl: thumb.toDataURL('image/jpeg', 0.8), cache: {} };
+  const base = mk(src, MAX_SIDE);
+  const thumb = mk(base, 200);
+  return { id, base, thumb, tiny: mk(thumb, 28), thumbUrl: thumb.toDataURL('image/jpeg', 0.85), cache: {} };
 }
 
 function loadImg(file) {
@@ -661,8 +703,8 @@ function buildFormatPane() {
   }
   const f = fmt();
   $('#formatNote').textContent = f.slides
-    ? `Бесшовная карусель: сохранится ${f.slides} кадра по 1080×1350, листаются как одна панорама.`
-    : `${f.w}×${f.h} px`;
+    ? `Бесшовная карусель: сохранится ${f.slides} кадра 4:5, листаются как одна панорама.`
+    : `${f.w * EXPORT_SCALE}×${f.h * EXPORT_SCALE} px — Instagram сам аккуратно уменьшит до ${f.w}×${f.h}.`;
 }
 
 function buildStylePane() {
@@ -896,16 +938,20 @@ function buildAdjustPane() {
 }
 
 /* ---------- export ---------- */
+const EXPORT_SCALE = 2;
 let exported = [];
 async function doExport() {
   if (!S.photos.length) { toast('Сначала добавь фото'); return; }
   toast('Собираю…', 0);
   await new Promise((r) => setTimeout(r, 20));
-  const { w, h, slides = 1 } = fmt();
+  const { w: fw, h: fh, slides = 1 } = fmt();
+  // 2× the Instagram size (Instagram downsizes cleanly itself); stay under iOS's ~16.7 MP canvas cap
+  const scale = Math.min(EXPORT_SCALE, Math.sqrt(16e6 / (fw * fh)));
+  const sw = Math.round((fw / slides) * scale);
+  const w = sw * slides, h = Math.round(fh * scale);
   const full = document.createElement('canvas');
   full.width = w; full.height = h;
   render(full.getContext('2d'), w, h, false);
-  const sw = w / slides;
   const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
   exported = [];
   for (let i = 0; i < slides; i++) {
@@ -915,7 +961,7 @@ async function doExport() {
       cv.width = sw; cv.height = h;
       cv.getContext('2d').drawImage(full, i * sw, 0, sw, h, 0, 0, sw, h);
     }
-    const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.93));
+    const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.95));
     exported.push(new File([blob], `collage-${stamp}${slides > 1 ? '-' + (i + 1) : ''}.jpg`, { type: 'image/jpeg' }));
   }
   toast('');
