@@ -72,6 +72,27 @@
         <label class="slider"><span>Интенсивность</span><input type="range" id="filterAmt" min="0" max="100" /><b id="filterAmtV"></b></label>
       </div>
 
+      <div class="pane" data-pane="adjust">
+        <p class="note" id="adjHint"></p>
+        <div id="adjBody">
+          <div class="seg seg2" id="adjSeg">
+            <button data-sec="basic">Основное</button>
+            <button data-sec="hsl">Цвет · HSL</button>
+          </div>
+          <div class="sliders" id="adjBasic"></div>
+          <div id="adjHsl">
+            <div class="bands" id="bandList"></div>
+            <div class="band-head"><b id="bandName"></b><span id="bandShare"></span></div>
+            <div class="sliders" id="adjHslSliders"></div>
+          </div>
+          <div class="row btns">
+            <button class="btn" id="adjCompare" title="Удерживай, чтобы увидеть исходник">До / после</button>
+            <button class="btn" id="adjAll">Ко всем фото</button>
+            <button class="btn" id="adjReset">Сброс</button>
+          </div>
+        </div>
+      </div>
+
       <div class="pane" data-pane="photo">
         <div id="photoSel">
           <label class="slider"><span>Масштаб</span><input type="range" id="zoom" min="100" max="400" /><b id="zoomV"></b></label>
@@ -114,6 +135,10 @@
       <button data-tab="filter">
         <svg viewBox="0 0 24 24"><circle cx="9" cy="10" r="5.5"/><circle cx="15" cy="10" r="5.5"/><circle cx="12" cy="15" r="5.5"/></svg>
         Фильтр
+      </button>
+      <button data-tab="adjust">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg>
+        Цвет
       </button>
       <button data-tab="photo">
         <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg>

@@ -1,5 +1,6 @@
 import { LAYOUTS, COUNTS, mosaic, scatter, rng } from './layouts.js';
 import { FILTERS, applyFilter } from './filters.js';
+import { BANDS, BASIC, HSL, emptyAdj, normAdj, isIdentity, applyAdjust, analyzeBands, gpuAvailable } from './adjust.js';
 import { STATE_KEYS, newId, saveLocal, loadLocal, toProjectFile, fromProjectFile } from './session.js';
 
 const FORMATS = {
@@ -37,6 +38,8 @@ const S = {
   bg: '#ffffff',
   filter: 'none',
   filterAmt: 100,
+  adjust: {}, // photo id -> per-photo color adjustments
+  showOriginal: false,
   countFilter: 4,
   sel: -1,
   swapping: false,
@@ -110,9 +113,22 @@ function rr(c, x, y, w, h, r) {
   c.closePath();
 }
 
+// base -> per-photo adjustments (GPU) -> global filter
+function getAdjusted(ph) {
+  const a = S.adjust[ph.id];
+  if (!a || isIdentity(a)) {
+    if (ph.adjKey) { ph.adjKey = ''; ph.cache = {}; }
+    return ph.base;
+  }
+  const key = JSON.stringify(a);
+  if (ph.adjKey !== key) { ph.adj = applyAdjust(ph.base, a, ph.adj); ph.adjKey = key; ph.cache = {}; }
+  return ph.adj;
+}
+
 function getImg(ph) {
-  if (S.filter === 'none') return ph.base;
-  return (ph.cache[S.filter] ||= applyFilter(ph.base, S.filter));
+  const src = getAdjusted(ph);
+  if (S.filter === 'none') return src;
+  return (ph.cache[S.filter] ||= applyFilter(src, S.filter));
 }
 
 function drawCover(c, img, x, y, w, h, cr) {
@@ -180,8 +196,8 @@ function drawCell(c, cell, i, preview, k) {
   rr(c, -w / 2, -h / 2, w, h, r);
   c.clip();
   if (ph) {
-    const amt = S.filter === 'none' ? 1 : S.filterAmt / 100;
-    if (amt < 1) drawCover(c, ph.base, -w / 2, -h / 2, w, h, crop(i));
+    const amt = S.showOriginal ? 0 : S.filter === 'none' ? 1 : S.filterAmt / 100;
+    if (amt < 1) drawCover(c, S.showOriginal ? ph.base : getAdjusted(ph), -w / 2, -h / 2, w, h, crop(i));
     if (amt > 0) {
       c.globalAlpha = amt;
       drawCover(c, getImg(ph), -w / 2, -h / 2, w, h, crop(i));
@@ -376,6 +392,7 @@ function demo() {
 }
 
 function removePhoto(pi) {
+  delete S.adjust[S.photos[pi].id];
   S.photos.splice(pi, 1);
   S.order = S.order.map((v) => (v === pi ? -1 : v > pi ? v - 1 : v));
   normalizeOrder();
@@ -566,6 +583,10 @@ function toast(msg, ms = 1800) {
 
 function setTab(tab) {
   S.tab = tab;
+  if (tab === 'adjust' && !selPhoto()) {
+    const first = S.order.findIndex((v, i) => v >= 0 && i < cellCount());
+    if (first >= 0) { S.sel = first; S.swapping = false; buildPhotoPane(); buildAdjustPane(); draw(); }
+  }
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
   document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('on', p.dataset.pane === tab));
   if (tab === 'filter') buildFilters();
@@ -747,6 +768,123 @@ function ui() {
   buildStylePane();
   buildPhotoPane();
   if (S.tab === 'filter') buildFilters();
+  buildAdjustPane();
+}
+
+/* ---------- color adjustments (per photo) ---------- */
+const selPhoto = () => (S.sel >= 0 && S.order[S.sel] >= 0 ? S.photos[S.order[S.sel]] : null);
+let adjSec = 'basic', adjBand = 0, adjFor = null;
+const signed = (v) => (v > 0 ? '+' + v : String(v));
+
+function adjOf(ph) { return (S.adjust[ph.id] ||= emptyAdj()); }
+
+function sliderRow(id, name) {
+  const lab = el('label', 'slider bi');
+  const inp = el('input');
+  inp.type = 'range'; inp.min = -100; inp.max = 100; inp.step = 1; inp.id = 'adj-' + id;
+  lab.append(el('span', '', name), inp, el('b', '', '0'));
+  lab.querySelector('span').title = 'Двойное нажатие — сброс';
+  return lab;
+}
+
+function buildAdjustUI() {
+  const basic = $('#adjBasic');
+  for (const b of BASIC) {
+    const row = sliderRow(b.id, b.name);
+    const inp = row.querySelector('input');
+    const set = (v) => {
+      const ph = selPhoto(); if (!ph) return;
+      adjOf(ph)[b.id] = v; inp.value = v; row.querySelector('b').textContent = signed(v); draw();
+    };
+    inp.addEventListener('input', () => set(+inp.value));
+    row.addEventListener('dblclick', (e) => { e.preventDefault(); set(0); });
+    basic.append(row);
+  }
+  const hsl = $('#adjHslSliders');
+  for (const k of HSL) {
+    const row = sliderRow(k.id, k.name);
+    const inp = row.querySelector('input');
+    const set = (v) => {
+      const ph = selPhoto(); if (!ph) return;
+      adjOf(ph).hsl[adjBand][k.i] = v; inp.value = v; row.querySelector('b').textContent = signed(v);
+      markBands(); draw();
+    };
+    inp.addEventListener('input', () => set(+inp.value));
+    row.addEventListener('dblclick', (e) => { e.preventDefault(); set(0); });
+    hsl.append(row);
+  }
+  document.querySelectorAll('#adjSeg button').forEach((b) => (b.onclick = () => { adjSec = b.dataset.sec; buildAdjustPane(); }));
+  const cmp = $('#adjCompare');
+  const on = (v) => () => { if (S.showOriginal !== v) { S.showOriginal = v; cmp.classList.toggle('down', v); draw(); } };
+  cmp.addEventListener('pointerdown', on(true));
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) cmp.addEventListener(ev, on(false));
+  cmp.addEventListener('contextmenu', (e) => e.preventDefault());
+  $('#adjAll').onclick = () => {
+    const ph = selPhoto(); if (!ph) return;
+    const a = JSON.stringify(adjOf(ph));
+    for (const p of S.photos) S.adjust[p.id] = JSON.parse(a);
+    toast('Применено ко всем фото'); draw();
+  };
+  $('#adjReset').onclick = () => {
+    const ph = selPhoto(); if (!ph) return;
+    if (adjSec === 'hsl') adjOf(ph).hsl = BANDS.map(() => [0, 0, 0]);
+    else { const h = adjOf(ph).hsl; S.adjust[ph.id] = { ...emptyAdj(), hsl: h }; }
+    buildAdjustPane(); draw();
+  };
+}
+
+function markBands() {
+  const ph = selPhoto(); if (!ph) return;
+  const a = S.adjust[ph.id];
+  document.querySelectorAll('#bandList .band').forEach((b, i) => b.classList.toggle('edited', !!a && a.hsl[i].some((v) => v)));
+}
+
+function buildAdjustPane() {
+  const ph = selPhoto();
+  const gpu = gpuAvailable();
+  $('#adjHint').textContent = !gpu ? 'Цветокоррекция не поддерживается в этом браузере.' : 'Коснись фото на коллаже, чтобы настроить его цвет.';
+  $('#adjHint').style.display = ph && gpu ? 'none' : '';
+  $('#adjBody').style.display = ph && gpu ? '' : 'none';
+  if (!ph || !gpu) return;
+  ph.bands ||= analyzeBands(ph.thumb);
+  if (adjFor !== ph.id) {
+    adjFor = ph.id;
+    // start on the photo's dominant color cluster
+    adjBand = ph.bands.reduce((m, b, i, arr) => (b.share > arr[m].share ? i : m), 0);
+  }
+  const a = S.adjust[ph.id] || emptyAdj();
+  document.querySelectorAll('#adjSeg button').forEach((b) => b.classList.toggle('on', b.dataset.sec === adjSec));
+  $('#adjBasic').style.display = adjSec === 'basic' ? '' : 'none';
+  $('#adjHsl').style.display = adjSec === 'hsl' ? '' : 'none';
+  for (const b of BASIC) {
+    const inp = $('#adj-' + b.id);
+    inp.value = a[b.id]; inp.nextElementSibling.textContent = signed(a[b.id]);
+  }
+  const list = $('#bandList');
+  list.innerHTML = '';
+  BANDS.forEach((band, i) => {
+    const info = ph.bands[i];
+    const btn = el('button', 'band' + (i === adjBand ? ' on' : '') + (info.share < 0.01 ? ' faint' : ''));
+    btn.title = band.name;
+    btn.style.setProperty('--dot', info.share >= 0.01 && info.color ? info.color : band.color);
+    btn.style.setProperty('--ref', band.color);
+    btn.onclick = () => { adjBand = i; buildAdjustPane(); };
+    list.append(btn);
+  });
+  markBands();
+  const info = ph.bands[adjBand];
+  const pct = Math.round(info.share * 100);
+  $('#bandName').textContent = BANDS[adjBand].name;
+  $('#bandShare').textContent = info.share < 0.01 ? 'почти нет в фото' : `${pct < 1 ? '<1' : pct}% фото`;
+  for (const k of HSL) {
+    const inp = $('#adj-' + k.id), v = a.hsl[adjBand][k.i];
+    inp.value = v; inp.nextElementSibling.textContent = signed(v);
+  }
+  // hue slider shows where the band's hue goes
+  const h0 = BANDS[adjBand].hue;
+  $('#adj-h').style.setProperty('--track', `linear-gradient(90deg, hsl(${h0 - 30} 75% 55%), hsl(${h0} 75% 55%), hsl(${h0 + 30} 75% 55%))`);
+  $('#adj-s').style.setProperty('--track', `linear-gradient(90deg, hsl(${h0} 0% 60%), hsl(${h0} 85% 55%))`);
+  $('#adj-l').style.setProperty('--track', `linear-gradient(90deg, hsl(${h0} 70% 20%), hsl(${h0} 70% 50%), hsl(${h0} 70% 85%))`);
 }
 
 /* ---------- export ---------- */
@@ -871,7 +1009,7 @@ $('#shuffleBtn').onclick = () => {
   normalizeOrder(); ui(); draw();
 };
 $('#clearBtn').onclick = () => {
-  S.photos = []; S.order = []; S.crops = []; S.sel = -1; S.swapping = false;
+  S.photos = []; S.order = []; S.crops = []; S.adjust = {}; S.sel = -1; S.swapping = false;
   normalizeOrder(); ui(); draw();
 };
 
@@ -901,7 +1039,10 @@ function sanitize(st) {
   if (!Number.isInteger(out.layout) || !LAYOUTS[out.layout]) out.layout = DEFAULTS.layout;
   if (!FORMATS[out.format]) out.format = DEFAULTS.format;
   if (!FILTERS.some((f) => f.id === out.filter)) out.filter = 'none';
-  if (!['layout', 'format', 'style', 'filter', 'photo'].includes(out.tab)) out.tab = 'layout';
+  if (!['layout', 'format', 'style', 'filter', 'adjust', 'photo'].includes(out.tab)) out.tab = 'layout';
+  const adj = {};
+  for (const [id, a] of Object.entries(out.adjust)) adj[id] = normAdj(a);
+  out.adjust = adj;
   if (out.countFilter !== 'all' && !COUNTS.includes(out.countFilter)) out.countFilter = out.mode === 'grid' ? LAYOUTS[out.layout].length : 'all';
   return out;
 }
@@ -946,6 +1087,7 @@ $('#fileProject').addEventListener('change', async (e) => {
   }
 });
 
+buildAdjustUI();
 normalizeOrder();
 ui();
 setTab('layout');

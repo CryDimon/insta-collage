@@ -9,7 +9,7 @@ const FILE_VER = 1;
 // Fields of the app state that make up a session (UI-only fields like sel/swapping are skipped).
 export const STATE_KEYS = [
   'order', 'crops', 'mode', 'layout', 'mosaic', 'scrap', 'z', 'genCount', 'seed',
-  'format', 'gap', 'pad', 'radius', 'grain', 'bg', 'filter', 'filterAmt', 'countFilter', 'tab',
+  'format', 'gap', 'pad', 'radius', 'grain', 'bg', 'filter', 'filterAmt', 'countFilter', 'tab', 'adjust',
 ];
 
 export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
