@@ -473,7 +473,7 @@ canvas.addEventListener('pointerdown', (e) => {
   ptrs.set(e.pointerId, p);
   if (ptrs.size === 1) {
     const hit = hitTest(p);
-    gest = { type: 'one', start: p, last: p, hit, moved: false };
+    gest = { type: 'one', start: p, last: p, hit, moved: false, wasSel: hit >= 0 && hit === S.sel };
     if (hit >= 0 && !S.swapping && S.order[hit] >= 0) {
       bringFront(hit);
       if (S.sel !== hit) { S.sel = hit; ui(); }
@@ -527,7 +527,7 @@ canvas.addEventListener('pointermove', (e) => {
 function endPointer(e) {
   if (!ptrs.has(e.pointerId)) return;
   ptrs.delete(e.pointerId);
-  if (gest?.type === 'one' && !gest.moved && e.type === 'pointerup') onTap(gest.hit);
+  if (gest?.type === 'one' && !gest.moved && e.type === 'pointerup') onTap(gest.hit, gest.wasSel);
   if (ptrs.size === 1 && gest?.type === 'pinch') {
     const p = [...ptrs.values()][0];
     gest = { type: 'one', start: p, last: p, hit: gest.i, moved: true };
@@ -546,7 +546,14 @@ canvas.addEventListener('wheel', (e) => {
   ui(); draw();
 }, { passive: false });
 
-function onTap(hit) {
+function deselect() {
+  if (S.sel < 0 && !S.swapping) return;
+  S.sel = -1;
+  if (S.swapping) { S.swapping = false; toast(''); }
+  ui(); draw();
+}
+
+function onTap(hit, wasSel = false) {
   if (S.swapping) {
     if (hit >= 0 && hit !== S.sel) {
       const a = S.sel, b = hit;
@@ -559,7 +566,8 @@ function onTap(hit) {
     ui(); draw();
     return;
   }
-  if (hit < 0) { S.sel = -1; ui(); draw(); return; }
+  // tap on empty space or on the already selected photo clears the selection
+  if (hit < 0 || (wasSel && S.order[hit] >= 0)) { deselect(); return; }
   if (S.order[hit] < 0) {
     pendingCell = hit;
     $('#fileMany').click();
@@ -987,6 +995,10 @@ $('#zoom').addEventListener('input', (e) => {
   $('#zoomV').textContent = e.target.value + '%';
   draw();
 });
+// tap on the stage around the collage, Esc or the button also clear the selection
+stage.addEventListener('click', (e) => { if (e.target === stage) deselect(); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#sheet').classList.contains('hidden')) deselect(); });
+$('#deselectBtn').onclick = deselect;
 $('#replaceBtn').onclick = () => { pendingReplace = S.sel; $('#fileOne').click(); };
 $('#swapBtn').onclick = () => { S.swapping = true; toast('Коснись ячейки, с которой поменять', 0); draw(); };
 $('#resetBtn').onclick = () => {
