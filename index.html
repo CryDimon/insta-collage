@@ -24,7 +24,10 @@
       <h1>Собери коллаж</h1>
       <p>Выбери фото и пробуй сетки, мозаику и скрапбук. Всё обрабатывается на телефоне — фото никуда не загружаются.</p>
       <button id="pickBtn" class="btn primary big">Выбрать фото</button>
-      <button id="demoBtn" class="btn ghost">Попробовать на демо</button>
+      <div class="row">
+        <button id="openProjectBtn2" class="btn ghost">Открыть проект</button>
+        <button id="demoBtn" class="btn ghost">Попробовать на демо</button>
+      </div>
     </div>
     <div id="toast" class="toast"></div>
   </main>
@@ -86,6 +89,11 @@
             <button class="btn" id="shuffleBtn">🔀 Перемешать</button>
             <button class="btn danger" id="clearBtn">Очистить</button>
           </div>
+          <div class="row btns">
+            <button class="btn" id="saveProjectBtn">Сохранить проект</button>
+            <button class="btn" id="openProjectBtn">Открыть проект</button>
+          </div>
+          <p class="note">Коллаж сохраняется автоматически на этом устройстве. Файл проекта (.collage) — чтобы перенести на другое устройство или сделать копию.</p>
         </div>
       </div>
     </div>
@@ -116,6 +124,7 @@
 
   <input type="file" id="fileMany" accept="image/*" multiple hidden />
   <input type="file" id="fileOne" accept="image/*" hidden />
+  <input type="file" id="fileProject" accept=".collage,application/json" hidden />
 
   <div id="sheet" class="sheet hidden">
     <div class="sheet-card">

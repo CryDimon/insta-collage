@@ -1,5 +1,6 @@
 import { LAYOUTS, COUNTS, mosaic, scatter, rng } from './layouts.js';
 import { FILTERS, applyFilter } from './filters.js';
+import { STATE_KEYS, newId, saveLocal, loadLocal, toProjectFile, fromProjectFile } from './session.js';
 
 const FORMATS = {
   '1:1': { w: 1080, h: 1080, label: '1:1', sub: 'Пост' },
@@ -41,6 +42,8 @@ const S = {
   swapping: false,
   tab: 'layout',
 };
+
+const DEFAULTS = JSON.parse(JSON.stringify(S));
 
 const fmt = () => FORMATS[S.format];
 const aspect = () => fmt().w / fmt().h;
@@ -245,6 +248,7 @@ function render(c, W, H, preview) {
 
 let raf = 0;
 function draw() {
+  scheduleSave();
   if (raf) return;
   raf = requestAnimationFrame(() => { raf = 0; render(ctx, canvas.width, canvas.height, true); });
 }
@@ -265,7 +269,7 @@ function fit() {
 new ResizeObserver(fit).observe(stage);
 
 /* ---------- photos ---------- */
-function makePhoto(src) {
+function makePhoto(src, id = newId()) {
   const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
   const mk = (max) => {
     const s = Math.min(1, max / Math.max(sw, sh));
@@ -278,7 +282,7 @@ function makePhoto(src) {
   };
   const base = mk(2048);
   const thumb = mk(200);
-  return { base, thumb, tiny: mk(28), thumbUrl: thumb.toDataURL('image/jpeg', 0.8), cache: {} };
+  return { id, base, thumb, tiny: mk(28), thumbUrl: thumb.toDataURL('image/jpeg', 0.8), cache: {} };
 }
 
 function loadImg(file) {
@@ -787,8 +791,8 @@ async function doExport() {
   $('#sheet').classList.remove('hidden');
 }
 
-function download() {
-  exported.forEach((f, i) => setTimeout(() => {
+function download(files = exported) {
+  files.forEach((f, i) => setTimeout(() => {
     const a = el('a');
     a.href = URL.createObjectURL(f);
     a.download = f.name;
@@ -818,7 +822,7 @@ $('#exportBtn').onclick = doExport;
 $('#sheetClose').onclick = () => $('#sheet').classList.add('hidden');
 $('#sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') $('#sheet').classList.add('hidden'); });
 $('#shareBtn').onclick = () => navigator.share({ files: exported }).catch(() => {});
-$('#dlBtn').onclick = download;
+$('#dlBtn').onclick = () => download();
 
 document.querySelectorAll('.tabs button').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
 document.querySelectorAll('#modeSeg button').forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
@@ -871,7 +875,82 @@ $('#clearBtn').onclick = () => {
   normalizeOrder(); ui(); draw();
 };
 
+/* ---------- session: autosave + project files ---------- */
+let saveTimer = 0, saveChain = Promise.resolve(), restored = false;
+function scheduleSave() {
+  if (!restored) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushSave, 800);
+}
+function flushSave() {
+  clearTimeout(saveTimer); saveTimer = 0;
+  saveChain = saveChain.then(() => saveLocal(S)).catch((e) => console.warn('autosave failed', e));
+  return saveChain;
+}
+addEventListener('pagehide', () => { if (saveTimer) flushSave(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && saveTimer) flushSave(); });
+
+function sanitize(st) {
+  const out = {};
+  for (const k of STATE_KEYS) {
+    const v = st?.[k], d = DEFAULTS[k];
+    if (k === 'countFilter') { out[k] = v; continue; }
+    out[k] = v === undefined || v === null || typeof v !== typeof d || Array.isArray(v) !== Array.isArray(d) ? JSON.parse(JSON.stringify(d)) : v;
+  }
+  if (!['grid', 'mosaic', 'scrap'].includes(out.mode)) out.mode = DEFAULTS.mode;
+  if (!Number.isInteger(out.layout) || !LAYOUTS[out.layout]) out.layout = DEFAULTS.layout;
+  if (!FORMATS[out.format]) out.format = DEFAULTS.format;
+  if (!FILTERS.some((f) => f.id === out.filter)) out.filter = 'none';
+  if (!['layout', 'format', 'style', 'filter', 'photo'].includes(out.tab)) out.tab = 'layout';
+  if (out.countFilter !== 'all' && !COUNTS.includes(out.countFilter)) out.countFilter = out.mode === 'grid' ? LAYOUTS[out.layout].length : 'all';
+  return out;
+}
+
+async function applySession(sess) {
+  const photos = [];
+  for (const p of sess.photos) {
+    const ph = makePhoto(await loadImg(p.blob), p.id);
+    ph.blob = Promise.resolve(p.blob);
+    photos.push(ph);
+  }
+  Object.assign(S, sanitize(sess.state), { photos, sel: -1, swapping: false });
+  if (S.mode === 'mosaic' && !S.mosaic.length) regen(false);
+  if (S.mode === 'scrap' && !S.scrap.length) regen(false);
+  normalizeOrder();
+  ui();
+  setTab(S.tab);
+  fit();
+}
+
+$('#saveProjectBtn').onclick = async () => {
+  if (!S.photos.length) { toast('Сначала добавь фото'); return; }
+  toast('Сохраняю проект…', 0);
+  try {
+    download([await toProjectFile(S)]);
+    toast('Проект сохранён');
+  } catch { toast('Не получилось сохранить проект'); }
+};
+$('#openProjectBtn').onclick = $('#openProjectBtn2').onclick = () => $('#fileProject').click();
+$('#fileProject').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  if (S.photos.length && !confirm('Открыть проект? Текущий коллаж будет заменён.')) return;
+  toast('Открываю проект…', 0);
+  try {
+    await applySession(await fromProjectFile(f));
+    toast('');
+    flushSave();
+  } catch (err) {
+    toast(err.message === 'version' ? 'Проект из более новой версии приложения' : 'Не получилось открыть проект');
+  }
+});
+
 normalizeOrder();
 ui();
 setTab('layout');
 fit();
+loadLocal()
+  .then((sess) => (sess && !S.photos.length ? applySession(sess) : null))
+  .catch((e) => console.warn('restore failed', e))
+  .finally(() => { restored = true; if (S.photos.length) scheduleSave(); });
